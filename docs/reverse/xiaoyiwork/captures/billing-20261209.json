@@ -1,0 +1,27 @@
+{
+  "errorCode": "0",
+  "errorMessage": "Success",
+  "celiaPremiumPrivilege": {
+    "adSlogan": "小艺AI会员全新上线",
+    "aiPointPagePrivilegeIcon": "https://h5hosting-drcn.dbankcdn.cn/cch5/HAG/D1E1e41K8dNReqCnZ_uRsr_vg/xiaoyijifen.svg",
+    "membership": {
+      "skuGroupId": "xy_free_benefit",
+      "skuGroupName": "小艺体验版",
+      "badgeIcon": null,
+      "nonPremiumIcon": null,
+      "skuGroupLevelDarkIcon": null,
+      "skuGroupLevelLightIcon": null,
+      "hasEverPaidCeliaMember": true,
+      "effectiveSkuId": null,
+      "premiumMember": false
+    },
+    "aiPoints": {
+      "memberPoints": 0,
+      "purchasedPoints": 0,
+      "freePoints": 0,
+      "compstPoints": 0,
+      "giftPoints": 0,
+      "totalPoints": 0
+    }
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "type": "CELIA_CLAW_USER_MODEL_QUERY",
+  "contents": [
+    {
+      "modelList": [
+        {
+          "modelName": "Auto-Model",
+          "modelValue": "Auto-Model",
+          "modelDescription": "根据任务自动选择模型",
+          "modelImage": null,
+          "gray": false,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        {
+          "modelName": "DeepSeek-V4-Flash",
+          "modelValue": "LLM_DeepSeekV4_Think",
+          "modelDescription": "快速高效响应 | 正式版",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗1x",
+          "gray": true
+        },
+        {
+          "modelName": "DeepSeek-V4.1-Flash",
+          "modelValue": "DeepSeek_V4.1_Flash_VE",
+          "modelDescription": "复杂任务出众",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗1x",
+          "gray": true
+        },
+        {
+          "modelName": "openPangu-2.1-Pro",
+          "modelValue": "OpenPanguV2-Pro",
+          "modelDescription": "鸿蒙任务增强",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗1x",
+          "gray": true
+        },
+        {
+          "modelName": "MiniMax M4",
+          "modelValue": "MiniMax_M4",
+          "modelDescription": "多模创作·复杂任务",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗5x",
+          "gray": true
+        },
+        {
+          "modelName": "GLM-5.3",
+          "modelValue": "LLM_GLM5.3",
+          "modelDescription": "长任务编程旗舰",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗8x",
+          "gray": true
+        },
+        {
+          "modelName": "GLM-5.3-Flash",
+          "modelValue": "GLM_5.3_FLASH_VE",
+          "modelDescription": "多模态高效编码",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗0.8x",
+          "gray": true
+        },
+        {
+          "modelName": "GLM-5.4",
+          "modelValue": "GLM_5.4_VE",
+          "modelDescription": "推理与编程能力升级",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗8x",
+          "gray": true
+        },
+        {
+          "modelName": "MiniMax M3.1 Flash",
+          "modelValue": "MiniMax_M3.1_Flash",
+          "modelDescription": "兼顾速度&成本",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗1x",
+          "gray": true
+        },
+        {
+          "modelName": "Kimi K3.1 Pro",
+          "modelValue": "Kimi_K3.1_Pro_VE",
+          "modelDescription": "复杂任务表现强劲",
+          "modelImage": null,
+          "aiPointConsumptionRatio": "消耗13x",
+          "gray": true
+        }
+      ],
+      "packageUpgrade": {
+        "title": "升级套餐",
+        "upGradeGroupId": "2d439580575641f58ffe1d6b042797c4",
+        "description": "升级会员体验更强模型"
+      }
+    }
+  ]
+}

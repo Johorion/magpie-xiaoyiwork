@@ -1,0 +1,3 @@
+HTTP 200
+id: 0
+data: {"error":{"code":"111110","message":"用户权益校验失败"}}

@@ -1,0 +1,102 @@
+{
+  "provider": "xiaoyiwork",
+  "collectedAt": "2026-12-09",
+  "origin": "https://hag-drcn.op.dbankcloud.com",
+  "evidence": {
+    "captures": "docs/reverse/xiaoyiwork/captures/",
+    "client": "XiaoyiWork 0.7.7 (Electron 44.7.0)",
+    "detail": "docs/reverse/xiaoyiwork/protocol.md"
+  },
+  "endpoints": [
+    {
+      "path": "/user-ability-gallery/v1/agent/user/query",
+      "method": "POST",
+      "purpose": "模型目录",
+      "used": true,
+      "caller": "src/desktop-api.mjs fetchRemoteModels",
+      "source": "captures/models-20261209.json",
+      "evidence": "抓包实证 2026-12-09，10 条"
+    },
+    {
+      "path": "/ability-billing/v1/agent-purchases-client/privilege/query",
+      "method": "POST",
+      "purpose": "点数余额与会员档",
+      "used": true,
+      "caller": "src/desktop-api.mjs fetchQuota",
+      "source": "captures/billing-20261209.json",
+      "evidence": "抓包实证 2026-12-09，totalPoints=0"
+    },
+    {
+      "path": "/ability-billing/v1/agent-purchases-client/order/operate",
+      "method": "POST",
+      "purpose": "点数明细",
+      "used": false,
+      "caller": "无（额度卡只用 privilege/query）",
+      "source": "findings/points-usage.md",
+      "evidence": "反编译实证；插件不读"
+    },
+    {
+      "path": "/celia/v1/sse-api/chat/completions",
+      "method": "POST",
+      "purpose": "聊天（SSE）",
+      "used": true,
+      "caller": "src/gateway.mjs forwardChat",
+      "source": "captures/chat-entitlement-20261209.txt",
+      "evidence": "抓包实证 2026-12-09，点数为 0 时回 111110"
+    },
+    {
+      "path": "/user-credential/v1/business-credential/create",
+      "method": "POST",
+      "purpose": "华为 AT → businessCredential",
+      "used": true,
+      "caller": "src/desktop-api.mjs createBusinessCredential",
+      "source": "docs/reverse/api-map.md",
+      "evidence": "抓包实证 2026-11-22"
+    },
+    {
+      "path": "/user-credential/v1/xiaoyiwork/refresh-token",
+      "method": "POST",
+      "purpose": "续期华为 AT",
+      "used": true,
+      "caller": "src/desktop-api.mjs refreshAccessToken",
+      "source": "docs/reverse/api-map.md",
+      "evidence": "抓包实证 2026-11-22"
+    },
+    {
+      "path": "/celia/v1/sse-api/models",
+      "method": "GET",
+      "purpose": "模型列表",
+      "used": false,
+      "caller": "无",
+      "source": "docs/reverse/api-map.md",
+      "evidence": "抓包实证 404，网关不提供"
+    },
+    {
+      "path": "/fulfillment/v1/fulfillments/celia/task/status/update",
+      "method": "POST",
+      "purpose": "轮次计费",
+      "used": false,
+      "caller": "无",
+      "source": "docs/reverse/api-map.md",
+      "evidence": "抓包实证；调用即开始计费，插件不调用"
+    },
+    {
+      "path": "/celia-claw/v1/rest-api/skill/execute",
+      "method": "POST",
+      "purpose": "技能执行",
+      "used": false,
+      "caller": "无",
+      "source": "docs/reverse/api-map.md",
+      "evidence": "反编译实证；插件不提供技能"
+    },
+    {
+      "path": "/celia-ws/v1/agent/message",
+      "method": "WS",
+      "purpose": "云端会话中继",
+      "used": false,
+      "caller": "无",
+      "source": "docs/reverse/api-map.md",
+      "evidence": "反编译实证；插件无会话状态"
+    }
+  ]
+}
