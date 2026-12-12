@@ -12,6 +12,7 @@ import {
 import { CODES, upstreamError } from "./errors.mjs"
 import { apiFetch, upstreamMessageOf } from "./http.mjs"
 import { marketPhoneType } from "./client-store.mjs"
+import { pointAmountOf } from "./usage.mjs"
 
 export const _test = {
   hooks: {
@@ -301,16 +302,11 @@ export function normalizeQuota(celiaBody, legacyBody = null) {
     ? celia.subscription
     : {}
 
-  const numberOf = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0)
-  const sum =
-    numberOf(points.memberPoints) +
-    numberOf(points.purchasedPoints) +
-    numberOf(points.freePoints) +
-    numberOf(points.compstPoints) +
-    numberOf(points.giftPoints)
-  const rawTotal = points.totalPoints
-  const total =
-    rawTotal === null || rawTotal === undefined || rawTotal === "" ? NaN : Number(rawTotal)
+  const total = pointAmountOf(points.totalPoints)
+  const components = [points.memberPoints, points.purchasedPoints, points.freePoints, points.compstPoints, points.giftPoints]
+    .map(pointAmountOf)
+    .filter((value) => value !== null)
+  const fallback = components.length ? components.reduce((sum, value) => sum + value, 0) : null
   const plan =
     (typeof membership.skuGroupName === "string" && membership.skuGroupName.trim()) ||
     (typeof subscription.skuGroupName === "string" && subscription.skuGroupName.trim()) ||
@@ -321,7 +317,7 @@ export function normalizeQuota(celiaBody, legacyBody = null) {
     : []
 
   return {
-    balance: Number.isFinite(total) ? total : sum,
+    balance: total ?? fallback,
     plan,
     premiumMember: membership.premiumMember === true,
     privileges,

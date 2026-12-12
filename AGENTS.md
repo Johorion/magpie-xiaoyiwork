@@ -105,5 +105,6 @@ docs/ERROR-CODES.md      错误码规范（状态映射 / 冻结词表 / 实际�
   api-map 里对应的 findings 小节
 - macOS / Linux 的本机导入改动至少要过 `tests/client-store.test.mjs`；真机未验证前不许在 README / 文档里
   写成「已支持 / 已实测」
+- 宿主安装验证：`magpie plugin add github:Johorion/magpie-xiaoyiwork`
   → `magpie plugin login xiaoyiwork` → 重启宿主 → `/v1/models` 出现 8 条 `xiaoyiwork/*`
   （静态表固定 8 条；测试与 smoke 也按 8 条断言）

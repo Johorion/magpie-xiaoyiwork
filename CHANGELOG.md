@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## 0.3.5 — 2026-12-12
+
+- 多个 `privilegeList` 额度包同单位「点数」，改为汇总成一个窗口（`total` / `remaining` 求和），不再并列多条同 `unit` 窗口，也不会撞重名。`name` 用单位词「点数」。
+- 余额缺失不再按 0：`totalPoints` 与五个分项全缺失时 `balance` 为 `null`，窗口显示「未提供额度数据」。
+- 画条窗口去掉 `display`；`balanceText` 改纯数字，删除 `toLocaleString("zh-CN")`。
+- 数值先按 8.0 归一：剥货币符号、千分位与空白，`k` / `M` 默认 1024 进制。
+- 对账表新增 `docs/reverse/xiaoyiwork/reconcile.md`；`protocol.md §2.3`、`api-map.md §2.5`、README 同步。
+- 验证：`node --test` 195 项全绿，`node scripts/check.mjs` 通过 29 · 失败 0。
+
+## 0.3.4 — 2026-12-11
+
+- `marker` 改为仅在 `used > 0` 时输出：已用为 0 的窗口不再给 `marker`；有已用时 `marker` 仍等于 `used`。
+- 验证：`node --test tests/*.test.mjs`（192 条）全绿；`node scripts/check.mjs .` 通过 29 · 失败 0；属性测试「不变量 4」改为 `used > 0` 时 `marker === used`；真机 `magpie quota` 仍显示 `点数 0`。
+
+## 0.3.3 — 2026-12-11
+
+- 额度窗口加 `marker`：有接口总量的窗口 `marker` 等于 `used`（宿主 0.1.6037+ 在 meter 该位置画竖线）；纯余额/文字窗口不给 `marker`。
+- 验证：`node --test tests/*.test.mjs`（192 条）全绿；属性测试「不变量 4」加 `marker === used`；真机 `magpie quota` 显示 `点数 0`，无报错。
+
+## 0.3.2 — 2026-12-11
+
+- **只有余额的额度窗口改用 `balance` + `balanceText`。** `buildUsage` 在没有总量时输出
+  `{ name, balance, unit, balanceText }`：余额参与排序与停用判断，宿主 0.1.6037+ 原样显示
+  `balanceText`，不加「剩余」前缀。有总量时仍画条。
+- **测试**：`tests/usage.test.mjs`、`tests/contract.test.mjs`、`tests/properties.test.mjs` 改为断言
+  `balance`、`unit`、`balanceText`；属性测试的窗口键集合断言同步。
+- 验证：`node --test tests/*.test.mjs`（192 条）、`node scripts/check.mjs .`（29 项）、`node scripts/smoke.mjs`；
+  真机 `xiaoyiwork ... 点数 0` 不变，`/v1/magpie/quotas` 的窗口带 `balance`。
+
 ## 0.3.1 — 2026-12-09
 
 - **额度只用 `privilege/query`，删掉账本推导。** 余额取 `celiaPremiumPrivilege.aiPoints.totalPoints`；

@@ -120,10 +120,11 @@
 
 | 情况 | 输出 | 依据 |
 |---|---|---|
-| `privilegeList` 有条目且 `total`/`quota` > 0 | `{name, unit:"点数", used, amount, limit, display}` 画条；`used = (total − remaining) / total × 100` | 总量与剩余都来自接口 |
-| `privilegeList` 为空 / 没有可用总量 | `{name:"点数", display:"<totalPoints>"}` 文字窗口，不给 `amount`/`limit`/`balance` | 只有余额就不画条 |
+| `privilegeList` 有条目且 `total`/`quota` > 0 | 一个汇总「点数」窗口 `{name:"点数", unit:"点数", used, amount, limit, marker?}` 画条，无 `display`；`used = (total − remaining) / total × 100`，`total` / `remaining` 是各额度包求和 | 总量与剩余都来自接口；同单位多个包不得并列多条窗口 |
+| `privilegeList` 为空 / 没有可用总量 | `{name:"点数", balance:"<totalPoints>", unit:"点数", balanceText:"<纯数字>"}` 余额窗口，不给 `amount`/`limit` | 只有余额就不画条；`balanceText` 由宿主原样显示 |
+| 余额与分项全缺失 | `{name:"点数", unit:"点数", display:"未提供额度数据"}` | 8.2 第 6 行；不写 0 |
 
-插件不读点数明细 `order/operate`，也不用任何发放记录反推分母。余额每次现取，不做缓存。
+`remaining` 缺失的额度包不参与汇总（不按 0 剩余冒充已用）。插件不读点数明细 `order/operate`，也不用任何发放记录反推分母。余额每次现取，不做缓存。逐项对照见 `reconcile.md`。
 
 ### 2.4 账号现状（2026-12-09）
 

@@ -327,7 +327,7 @@ x-hag-trace-id: <32 hex>
 
 上游只回「还剩多少点数」（`aiPoints.totalPoints`），没有总量、已用量或额度重置时刻；`membership.expireTime`
 是会员权益到期，不是额度重置。**总量只从 `privilege/query` 的 `privilegeList[].total|quota` 取**：
-有条目时卡片画真实进度条，没有条目时只显示余额文字（`src/usage.mjs`）。插件不读点数明细 `order/operate`。
+有条目时多个额度包汇总成一个「点数」进度条，没有条目时只显示余额文字，两者都缺失时显示「未提供额度数据」（`src/usage.mjs`）。插件不读点数明细 `order/operate`。
 
 ### 2.6 点数明细（插件不读）
 
