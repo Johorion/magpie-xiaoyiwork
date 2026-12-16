@@ -42,8 +42,8 @@ function privilegeBudgetOf(privileges) {
 
 export function buildUsage(snapshot, { accountId } = {}) {
   const membershipName = typeof snapshot?.plan === "string" ? snapshot.plan.trim() : ""
-  const plan = membershipName || "小艺Work"
   const user = accountId ? { user: String(accountId) } : {}
+  const base = { ...(membershipName ? { plan: membershipName } : {}), ...user }
   const budget = privilegeBudgetOf(Array.isArray(snapshot?.privileges) ? snapshot.privileges : [])
 
   if (budget !== null) {
@@ -51,8 +51,7 @@ export function buildUsage(snapshot, { accountId } = {}) {
     const amount = roundPoints(budget.total - budget.remaining)
     const used = limit > 0 ? Math.round((amount / limit) * 10000) / 100 : 0
     return {
-      plan,
-      ...user,
+      ...base,
       windows: [
         {
           name: POINT_NAME,
@@ -71,7 +70,7 @@ export function buildUsage(snapshot, { accountId } = {}) {
     balance === null
       ? [{ name: POINT_NAME, unit: POINT_UNIT, display: POINT_DISPLAY.missing }]
       : [{ name: POINT_NAME, balance: roundPoints(balance), unit: POINT_UNIT, balanceText: pointsText(balance) }]
-  return { plan, ...user, windows }
+  return { ...base, windows }
 }
 
 export function usageError(message, { signIn } = {}) {

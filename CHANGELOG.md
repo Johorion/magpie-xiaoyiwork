@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.3.6 — 2026-12-16
+
+- 复核 402「用户权益校验失败」归属：本机账号经插件 `auth.loader` 实测 `DeepSeek_V4.1_Flash_VE`、`Auto-Model`、`OpenPanguV2-Pro`、`Kimi_K3.1_Pro_VE` 的流式/非流式，上游均 HTTP 200 + SSE `111110`；插件均返回 402 `insufficient_quota` + `X-Magpie-Sign-In: kept`，原文保留。账号 `privilege/query` 原文为 `skuGroupName: 小艺体验版`、`premiumMember: false`、`totalPoints: 0.00`、`privilegeList: []`，属账号点数 0 的上游权益拒绝。
+- 新增原始证据 `docs/reverse/xiaoyiwork/captures/models-20261216.json`、`billing-20261216.json`、`chat-entitlement-20261216.txt`；当前目录 10 条、`gray` 8 true / 2 false（`OpenPanguV2-Pro` 变为 false）。
+- 新增非流式 `stream:false` 首帧 `111110` 映射回归测试与 2026-12-16 目录回归测试；同步 protocol.md、api-map.md。
+- 验证：`node --test "tests/*.test.mjs"` 197 项全绿；`node scripts/check.mjs` 通过 29 · 失败 0；真实账号经插件链路实测见上。
+
 ## 0.3.5 — 2026-12-12
 
 - 多个 `privilegeList` 额度包同单位「点数」，改为汇总成一个窗口（`total` / `remaining` 求和），不再并列多条同 `unit` 窗口，也不会撞重名。`name` 用单位词「点数」。

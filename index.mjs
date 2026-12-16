@@ -26,15 +26,8 @@ import { credentialOf, uidOf, deviceIdOf } from "./src/identity.mjs"
 import { EXPORT_ACTION_ID, exportAccountsAction, withExportAction } from "./src/export-accounts.mjs"
 
 function usageErrorFrom(error) {
-  const status = Number(error?.status) || 0
-  if (Number(error?.upstreamStatus) === 403 || status === 403) {
-    const said = String(error?.message ?? "").trim() || "上游没有给出原因"
-    return usageError(`小艺Work 拒绝了额度查询（权益/权限不足，HTTP 403）：${said}`)
-  }
-  if (status === 401) {
-    return usageError("小艺Work 登录已过期，请重新登录一次", { signIn: "expired" })
-  }
-  return usageError(String(error?.message ?? error))
+  const message = String(error?.message ?? error).trim() || "读取额度失败"
+  return usageError(message, error?.signIn === "expired" ? { signIn: "expired" } : {})
 }
 
 const LOCAL_IDENTITY_TTL_MS = 5 * 60_000

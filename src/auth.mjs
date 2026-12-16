@@ -64,7 +64,8 @@ async function assertCredentialLive(result, { signal } = {}) {
     })
   } catch (e) {
     const status = Number(e?.status) || 0
-    if (status === 401 || status === 403) throw signInExpired(REVOKED_IMPORT_MESSAGE)
+    const evidence = e?.signIn === "expired" || String(e?.code ?? "") === CODES.sessionExpired
+    if (status === 401 && evidence) throw signInExpired(REVOKED_IMPORT_MESSAGE)
   }
 }
 
@@ -117,8 +118,8 @@ function sessionRefreshFor(session, uid, fallback) {
 
 function isAuthRejection(err) {
   const status = Number(err?.status) || 0
-  if (status === 401 || status === 403) return true
-  return String(err?.code ?? "") === CODES.sessionExpired
+  const evidence = err?.signIn === "expired" || String(err?.code ?? "") === CODES.sessionExpired
+  return status === 401 && evidence
 }
 
 export async function refreshAccount(auth) {

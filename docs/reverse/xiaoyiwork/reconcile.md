@@ -15,3 +15,4 @@
 | `balance` 为 `null` 时给「未提供额度数据」文字窗口，不写 0 | `src/usage.mjs#buildUsage` | 一致 | 8.2 第 6 行 |
 | `balanceText` 是纯数字文本，不用 `toLocaleString`，不加「剩余」 | `src/usage.mjs#pointsText` | 一致 | 8.4 第 7 条；千分位只在渠道原文自带时保留，本渠道为数字 |
 | 数值先归一：剥货币符号、千分位、空白，`k` / `M` 默认 1024 进制；非有限数按缺失 | `src/usage.mjs#pointAmountOf` | 一致 | 8.0；本渠道实测为数字，后缀换算是防御 |
+| 聊天 111110「用户权益校验失败」是上游账号点数 0/体验版权益拒绝；插件映射 402 `insufficient_quota` + `X-Magpie-Sign-In: kept` 并保留原文；非流式与流式首帧一致 | `src/gateway.mjs#mapErrorFrame`、`src/gateway.mjs#forwardChat`、`src/errors.mjs#errorResponseOf` | 一致 | 2026-12-16 插件链路实测 4 模型 × stream false/true 均 402 + 原文；证据 `captures/chat-entitlement-20261216.txt`、`captures/billing-20261216.json`；`tests/loader.test.mjs` 覆盖非流式聚合 |

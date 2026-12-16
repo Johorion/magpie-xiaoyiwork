@@ -27,7 +27,7 @@ const SIGN_IN_REQUIRED = "sign_in_required"
 const SESSION_EXPIRED = "session_expired"
 
 const NO_CLIENT_MESSAGE =
-  "本机没有找到已登录的小艺Work：请先打开小艺Work 并登录一次，再回到 magpie 点「从本机小艺Work 导入」"
+  "本机没有找到已登录的小艺Work：请先打开小艺Work 并登录一次，再回到 magpie 点「从本机导入」"
 const EXPIRED_MESSAGE =
   "小艺Work 的登录凭据已过期：请打开小艺Work 重新登录一次，再回到 magpie 重新导入"
 

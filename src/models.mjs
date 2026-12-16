@@ -4,7 +4,7 @@ import { fetchRemoteModels } from "./desktop-api.mjs"
 const CATALOG_TTL_MS = 10 * 60_000
 const CATALOG_FAILURE_TTL_MS = 60_000
 const CATALOG_CACHE_LIMIT = 16
-const SAFE_LIMIT = Object.freeze({ context: 131_072, output: 32_768 })
+const SAFE_LIMIT = Object.freeze({ context: 32_768, output: 8_192 })
 const THINKING_TOGGLE_MODEL = "DeepSeek_V4.1_Flash_VE"
 const THINKING_VARIANTS = Object.freeze({
   none: Object.freeze({ reasoningEffort: "none" }),

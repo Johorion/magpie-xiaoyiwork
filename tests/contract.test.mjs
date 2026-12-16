@@ -562,7 +562,7 @@ test("usage：403（权益）→ 不标账号过期，也不去读本机新票",
     const usage = await hooks.auth.usage(async () => USAGE_AUTH, {}, {})
     assert.equal(localReads, 0, "403 是权益问题，换票也救不回来，不该读本机新票")
     assert.equal(usage.signIn, undefined, "不能把账号标成待重新登录")
-    assert.match(usage.error, /403/)
+    assert.equal(usage.error, "no privilege")
     assert.deepEqual(usage.windows, [])
   } finally {
     globalThis.fetch = originalFetch
@@ -633,28 +633,32 @@ const chatWith = async (model) => {
   return { status: response.status, body: await response.json().catch(() => null) }
 }
 
-test("网关：目录里没有的模型 → 404 model_not_found，不打上游", async () => {
+test("网关：目录外的模型 id 原样交上游，上游 400 原状态原样回传", async () => {
   resetModelCatalog()
   installModelTable(modelTableOf(parseRemoteCatalog(CATALOG_CAPTURE)).table)
   const originalFetch = globalThis.fetch
-  let fetched = 0
-  globalThis.fetch = async () => {
-    fetched += 1
-    throw new Error("目录外模型不应该发到上游")
+  const bodies = []
+  globalThis.fetch = async (_url, init = {}) => {
+    bodies.push(JSON.parse(String(init.body ?? "{}")))
+    return new Response(JSON.stringify({ message: "invalid model id" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    })
   }
 
   try {
     const result = await chatWith("NoSuchModel_xyz")
-    assert.equal(result.status, 404)
-    assert.equal(result.body.error.code, CODES.modelNotFound)
-    assert.equal(fetched, 0)
+    assert.equal(result.status, 400)
+    assert.equal(result.body.error.message, "invalid model id")
+    assert.equal(bodies.length, 1)
+    assert.equal(bodies[0].model, "NoSuchModel_xyz")
   } finally {
     globalThis.fetch = originalFetch
     resetModelCatalog()
   }
 })
 
-test("网关：目录标记 disabled 的模型 → 403，附厂商原因，不打上游", async () => {
+test("网关：disabled 标记不本地拒绝，请求仍交上游", async () => {
   resetModelCatalog()
   const table = modelTableOf(parseRemoteCatalog(CATALOG_CAPTURE)).table
   table["GLM_5.4_VE"] = { ...table["GLM_5.4_VE"], disabled: true, disabledReason: "升级会员体验更强模型" }
@@ -663,15 +667,17 @@ test("网关：目录标记 disabled 的模型 → 403，附厂商原因，不�
   let fetched = 0
   globalThis.fetch = async () => {
     fetched += 1
-    throw new Error("disabled 模型不应该发到上游")
+    return new Response('data: {"error":{"code":"111110","message":"上游说了算"}}\n\n', {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    })
   }
 
   try {
     const result = await chatWith("GLM_5.4_VE")
-    assert.equal(result.status, 403)
-    assert.equal(result.body.error.code, CODES.modelNotFound)
-    assert.match(result.body.error.message, /升级会员体验更强模型/)
-    assert.equal(fetched, 0)
+    assert.equal(fetched, 1)
+    assert.equal(result.status, 402)
+    assert.equal(result.body.error.message, "上游说了算")
   } finally {
     globalThis.fetch = originalFetch
     resetModelCatalog()

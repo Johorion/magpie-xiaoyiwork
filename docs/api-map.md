@@ -74,6 +74,8 @@ Kimi K3.1 Pro **1,048,576**（官方 max_completion_tokens 上限 1M）；Auto/P
 DeepSeek-V4.1 自然停止于 908、openPangu 于 12,823、GLM-5.3-Flash 于 22,882，均未触顶。`max_tokens`
 是否生效按模型不同，插件原样转发，不在本地截断。
 
+> **兜底（2026-12-16）**：`FAMILY_LIMIT` 的同族值来自上表，新模型未实测；匹配不到同族的目录新 id 使用保守值 context 32,768 / output 8,192（**保守值，未实测**，`src/models.mjs` `SAFE_LIMIT`）。
+
 来源标签：**目录接口** = `agent/user/query` 的线上响应；**实测** = `limits-measure.md`（2026-11-22）；
 **用户实测** = 用户截图/实测值，本机请求撞上 ~55s 的 408，未能复现；**实网探测** =
 `image-capability.md`（prompt token 增量 + 答对纯色 + 思考描述图片）。`audio` / `video` / `pdf` 一律 false（未测）。
@@ -92,7 +94,7 @@ Kimi `https://platform.kimi.com/docs/api/chat`。Pangu 2.1-Pro 没有公开官�
 | 客户端自身超时远高于 55s：HTTP 360s、首块 300s、块间 120s、SDK retries 0；ModelProxy 不设上游超时 → ~55s 408 不是客户端 | `client-transport.md §2.1/§4.2`；`jiuwenswarm/resources/config.yaml:288-306` |
 | 408 是上游**首字节前** deadline（实测 55.2–57.6s，median 55.7s，body `{"message":"Request Timeout."}`，0 帧），不是整轮时长上限：51s / 1,106 帧的流正常完成 | `client-transport.md §4.1/§4.4`；`results-*.jsonl` |
 | 客户端 `LLMRetryRail` 把 408 当瞬时错误，整轮重试 **4 次**（backoff 0.5/1/2s）；provider 前缀缓存常让重试很快通过 | `client-transport.md §2.1/§5`；`llm_retry_rail.py:23-32/260-270` |
-| 插件对齐：408 共 **4 次尝试（首试 + 3 次重试）**，退避 400/800/1600ms，只在向调用方写任何字节之前；末次仍 408 → **504 `upstream_timeout`**，message 保留厂商原文并带「已重试 3 次」 | `src/gateway.mjs#sendWithTimeoutRetry`；`docs/ERROR-CODES.md` |
+| 插件对齐（2026-12-16）：408 不做本地重试，原状态 408 与上游原文直接返回 | `src/gateway.mjs#forwardChat`；`docs/ERROR-CODES.md` |
 
 历史单发 context 实测（DeepSeek_V4.1_Flash 848,722 / OpenPangu 500,323 / GLM-5.3-Flash 779,299 /
 Auto 568,723 PASS）受 filler、前缀缓存与排队影响，只作背景证据，不是契约；context 取官网目标与实测
@@ -288,12 +290,12 @@ x-hag-trace-id: <32 hex>
 十六进制字符**；`SystemProductName` 读自
 `HKLM\SYSTEM\CurrentControlSet\Control\SystemInformation`，**trim 后原样哈希、不转小写**。宿主安装验证：
 不带 `phoneType` 被 **400** 拒绝（`queryAgentData.request.terminalInfo.phoneType: must not be blank`）；
-补齐后同一凭据返回 **200 + 8 个模型**（`host-install.md §6`）。读不到 `SystemProductName`（空串）时插件
-省略该字段；上游会 400，而存活检查把非 401/403 当网络类放行——只失去存活判断，不挡导入。
+补齐后同一凭据返回 **200 + 8 个模型**（`host-install.md §6`；2026-12-16 同一接口为 **200 + 10 个模型**，见 `captures/models-20261216.json`）。读不到 `SystemProductName`（空串）时插件
+省略该字段；上游会 400，而存活检查只把 401 登录失效当失效，其余放行——只失去存活判断，不挡导入。
 
 证据：`models-quota.md §1.2`（`main.js:33872-33877`、`12033-12039`；`prdVer = "1." + app version`）。
 `agentId` 是 **prod 区的平台 id**（不是用户 id）；`pagination.start` 是字符串 `"0"`。插件只在导入时用它做
-**4 秒存活检查**（401/403 判死，离线/5xx/超时放行），不再用它生成模型列表。实现：
+**4 秒存活检查**（仅 401 且带登录失效证据判死，403/离线/5xx/超时放行），不再用它生成模型列表。实现：
 `src/desktop-api.mjs#fetchRemoteModels` + `src/auth.mjs#assertCredentialLive`。
 
 ### 2.5 额度查询
@@ -390,7 +392,7 @@ data: {"error":{"code":"11115","message":"server inner"}}
 | 400 | `{"message":"Parameter is not valid. Parameter is [req]..."}` | body 非法 JSON | live-probe #16 |
 | 400 | `message` 含 `queryAgentData.request.terminalInfo.phoneType: must not be blank`（插件归类 `invalid_request`） | 模型目录缺 `terminalInfo.phoneType` | `host-install.md §6` |
 | 404 | `{"message":"Not Found"}` | 路径不存在（`/models`、rest-api 聊天） | live-probe #5/#17 |
-| 408 | `{"message":"Request Timeout."}`（实测 55.2–57.6s，0 SSE 帧、`prompt_tokens=0`） | 上游**首字节前** deadline，不是整轮时长上限；插件共 4 次尝试，末次 → 504 `upstream_timeout` | `client-transport.md §4/§5`；`limits-measure.md` |
+| 408 | `{"message":"Request Timeout."}`（实测 55.2–57.6s，0 SSE 帧、`prompt_tokens=0`） | 上游**首字节前** deadline，不是整轮时长上限；插件原样返回 408 原文，不本地重试 | `client-transport.md §4/§5`；`limits-measure.md` |
 
 ### 3.3 业务接口响应
 
@@ -424,17 +426,17 @@ data: {"error":{"code":"11115","message":"server inner"}}
 | vendor 会话/agent id | body 与响应都没有，会话关联只靠 `x-hag-trace-id` | 不声明会话能力 |
 | 聊天 SSE | 只走 `/celia/v1/sse-api/chat/completions`，强制 `stream:true` | **用**：翻译成标准 OpenAI SSE/JSON |
 | 工具调用 | `tools` 原样透传；`tool_calls` 是增量分片 | **用**：只保留 `{index,id,type,function}`；流式与非流式都按 `index` 攒完再发（流式在 `finish_reason` 一次性下发），空参数统一归一成 `{}` |
-| 模型目录 | 只在导入时做 4 秒存活检查（401/403 判死） | **仅用于导入存活检查**，不生成模型列表 |
+| 模型目录 | 只在导入时做 4 秒存活检查（仅 401 登录失效证据判死） | **仅用于导入存活检查**，不生成模型列表 |
 | 点数余额 / 总量 | `privilege/query`：`aiPoints.totalPoints` 是余额，平台 `agentId` 的 `privilegeList[].total\|quota` 是总量 | **用（只读）**；没有总量只显示余额文字，不设 `resetsAt`，不读 `order/operate` |
 | 凭据铸造 / 续期 | `refresh-token` + `create`；成功即吊销旧票 | **用**：滚动续期并把新票写回客户端存储 |
-| `gray` 门控 | 免费账号下 `gray:true` 的 `LLM_GLM5.3` 实测 200；只是客户端选择器的会员引导 | **忽略**，8 个模型全部提供 |
+| `gray` 门控 | 免费账号下 `gray:true` 的 `LLM_GLM5.3` 实测 200；只是客户端选择器的会员引导 | **忽略**，10 个模型全部提供；2026-12-16 复取为 8 条 `true`、`Auto-Model` 与 `OpenPanguV2-Pro` 为 `false`（随账号/时间变化） |
 | 轮次计费 `task/status/update` | `NEW` 即开始计费/占额度 | **不用**；插件只读余额 |
 | 旧版 `privilegeList` / `pages/query` | 客户端自己的并行查询 / 会员开关 | **不用** |
 | 技能 / 文件上传 / 云中继 / 设备状态 | 不在 provider 职责内 | **不用** |
 | `chat.headers` | 没有头要加；声明了宿主每请求多跑一次 `infoOf` | **不实现** |
 
 > 结论：厂商目录没有能力字段。context/output 按官网目标与本机实测交集（§0.1）；
-> 图片来自实网探测；408 是首字节前 deadline，插件共 4 次尝试、末次落 504 `upstream_timeout`。
+> 图片来自实网探测；408 是首字节前 deadline，插件原样返回 408 原文、不本地重试。
 > 见 `AGENTS.md` 事实边界表。
 
 ---

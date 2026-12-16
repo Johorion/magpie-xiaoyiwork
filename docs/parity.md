@@ -10,7 +10,7 @@
 | thinking | 展示 `reasoning_content`；DeepSeek-V4.1 有开关 | 透传 `reasoning_content`；`reasoning_effort` → `thinking.type` 只对 `DeepSeek_V4.1_Flash_VE` | 其它模型档位无效（实测无单调效果） | 已对齐 |
 | 模型目录 | 每次登录/刷新从 `agent/user/query` 拉 | 每个账号运行时拉取，10 分钟缓存，失败报错不写空表 | 无 | 已对齐 |
 | 额度 | 只显示余额；进度条只给旧版套餐 | 接口有总量画条（`used > 0` 时 `marker` 等于 `used`，`used` 为 0 不给 `marker`），没有总量给 `balance` + `balanceText` 且不给 `marker`；不读点数明细 | 无 | 已对齐 |
-| 错误与重试 | 401 重新登录；点数不足提示 | 111110 → 402、401 先续期再换账号、429/5xx 原样、SSE 截断 → 504 | 无 | 已对齐 |
+| 错误与重试 | 401 重新登录；点数不足提示 | 非 2xx 原状态与原文回传（403/404/429/5xx 不改写，429 保留 `Retry-After`）；401 仅登录证据写 `expired`、402 写 `kept`、裸 401 不写头；HTTP 200 错误帧按语义映射（111110 → 402、登录 → 401、限流 → 429、权限 → 403、不存在 → 404），首帧错误直接返回真实状态；401 先续期再换账号；408 不本地重试；SSE 截断 → 504 | 无 | 已对齐 |
 | 会话管理 | 新建、改名、删除、置顶 | 无 | 宿主不提供 | 不适用 |
 | 未用到的网关方法 | `skill/execute`、`celia-ws` 中继、`fulfillment/task/status/update` | 不实现 | 宿主没有对应入口；`fulfillment` 调用即计费 | 不适用 |
 

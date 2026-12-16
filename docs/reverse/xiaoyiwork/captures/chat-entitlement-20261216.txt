@@ -1,0 +1,5 @@
+HTTP 200
+id: 0
+data: {"error":{"code":"111110","message":"用户权益校验失败"}}
+plugin HTTP 402
+{"error":{"type":"upstream_error","code":"insufficient_quota","status":402,"message":"用户权益校验失败"}}

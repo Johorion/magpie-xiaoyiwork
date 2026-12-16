@@ -157,6 +157,19 @@ test("gray 是桌面端选择器开关，不是不可用：目录里的模型都
   for (const entry of Object.values(table)) assert.equal("disabled" in entry, false)
 })
 
+test("2026-12-16 实时目录仍是 10 条，gray 数量随账号/时间变化，不映射 disabled", () => {
+  const live = JSON.parse(
+    readFileSync(new URL("../docs/reverse/xiaoyiwork/captures/models-20261216.json", import.meta.url), "utf8"),
+  )
+  const parsed = parseRemoteCatalog(live)
+  const { table } = modelTableOf(parsed)
+  assert.equal(parsed.upstreamTotal, 10)
+  assert.deepEqual(Object.keys(table), LIVE_IDS)
+  assert.equal(parsed.models.filter((model) => model.gray).length, 8)
+  assert.equal(parsed.models.find((model) => model.id === "OpenPanguV2-Pro").gray, false)
+  for (const entry of Object.values(table)) assert.equal("disabled" in entry, false)
+})
+
 test("别名收敛到上游 id；认不出的 id 原样返回", () => {
   resetModelCatalog()
   installModelTable(modelTableOf(catalog).table)
@@ -261,4 +274,20 @@ test("config 常量来自 package.json 清单（官网 / origin / 并发 / 图�
   assert.doesNotMatch(USER_AGENT, /magpie/i)
 
   assert.equal(SDK, "@ai-sdk/openai-compatible")
+})
+
+test("未知模型兜底为保守值，同族模型仍取同族值", () => {
+  const payload = {
+    contents: [
+      {
+        modelList: [
+          { modelName: "Future One", modelValue: "Future_One" },
+          { modelName: "MiniMax M9", modelValue: "MiniMax_M9" },
+        ],
+      },
+    ],
+  }
+  const { table } = modelTableOf(parseRemoteCatalog(payload))
+  assert.deepEqual(table["Future_One"].limit, { context: 32_768, output: 8_192 })
+  assert.deepEqual(table["MiniMax_M9"].limit, { context: 900_000, output: 524_288 })
 })

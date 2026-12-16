@@ -399,10 +399,10 @@ test("importFromClient：存活校验遇到离线/5xx/超时 → 照常导入（
   }
 })
 
-test("importFromClient：403 也判死（与 401 同样的凭据问题）", async () => {
+test("importFromClient：403 不判成登录失效，照常导入", async () => {
   useHooks({
     importLocalAccount: async () => ({
-      access: "bc-dead",
+      access: "bc-live",
       refresh: "rt",
       expires: NOW + 3600_000,
       uid: UID,
@@ -414,7 +414,9 @@ test("importFromClient：403 也判死（与 401 同样的凭据问题）", asyn
     },
   })
 
-  await assert.rejects(importFromClient(), (err) => err.signIn === "expired")
+  const result = await importFromClient()
+  assert.equal(result.type, "success")
+  assert.equal(result.access, "bc-live")
 })
 
 test("refreshAccount：注册表 RT 属于另一个账号时不串用（客户端切号后的短暂不同步）", async () => {

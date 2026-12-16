@@ -1,6 +1,6 @@
 
 import { API_TIMEOUT_MS, USER_AGENT } from "./config.mjs"
-import { ApiError, CODES, classifyNetworkError } from "./errors.mjs"
+import { ApiError, CODES, classifyNetworkError, hasSignInEvidence } from "./errors.mjs"
 
 export const QUOTA_HINT = /quota|balance|insufficient|余额|积分不足|点数不足|额度不足|权益不足/i
 const AUDIT_HINT = /audit|审核不通过|内容审核|安全审核|违规内容|敏感内容/i
@@ -78,37 +78,45 @@ function hostOf(url) {
   }
 }
 
-function errorFromResponse(status, body) {
+function errorFromResponse(status, body, headers) {
   const message = upstreamMessageOf(body, `小艺Work 网关返回 HTTP ${status}`)
   const raw = rawTextOf(body)
+  let err
 
-  if (status === 401 || status === 403) {
-    const err = new ApiError(401, CODES.sessionExpired, message, body)
-    err.upstreamStatus = status
-    return err
-  }
-  if (status === 402) return new ApiError(402, CODES.insufficientQuota, message, body)
-  if (status === 429) {
-    const quotaish = QUOTA_HINT.test(message) || QUOTA_HINT.test(raw)
-    return quotaish
-      ? new ApiError(402, CODES.insufficientQuota, message, body)
-      : new ApiError(429, CODES.rateLimited, message, body)
-  }
-  if (status === 400) {
+  if (status === 401) {
+    const evidence = hasSignInEvidence(body)
+    err = new ApiError(401, evidence ? CODES.sessionExpired : CODES.upstreamError, message, body)
+    if (evidence) err.signIn = "expired"
+  } else if (status === 402) {
+    err = new ApiError(402, CODES.insufficientQuota, message, body)
+    err.signIn = "kept"
+  } else if (status === 403) {
+    err = new ApiError(403, CODES.upstreamError, message, body)
+  } else if (status === 404) {
+    err = new ApiError(404, CODES.upstreamError, message, body)
+  } else if (status === 400) {
     const blocked = AUDIT_HINT.test(message) || AUDIT_HINT.test(raw)
-    return blocked
-      ? new ApiError(400, CODES.auditBlocked, message, body)
-      : new ApiError(400, CODES.invalidRequest, message, body)
+    err = new ApiError(400, blocked ? CODES.auditBlocked : CODES.invalidRequest, message, body)
+  } else if (status === 405 || status === 501) {
+    err = new ApiError(status, CODES.notImplemented, message, body)
+  } else if (status === 408 || status === 504) {
+    err = new ApiError(status, CODES.upstreamTimeout, message, body)
+  } else if (status === 409) {
+    err = new ApiError(409, CODES.concurrencyConflict, message, body)
+  } else if (status === 422) {
+    err = new ApiError(422, CODES.invalidRequest, message, body)
+  } else if (status === 429) {
+    err = new ApiError(429, CODES.rateLimited, message, body)
+  } else if (status >= 500) {
+    err = new ApiError(status, CODES.upstreamUnavailable, message, body)
+  } else {
+    err = new ApiError(status, CODES.upstreamError, message, body)
   }
-  if (status === 404) return new ApiError(404, CODES.upstreamError, message, body)
-  if (status === 405) return new ApiError(405, CODES.notImplemented, message, body)
-  if (status === 408) return new ApiError(408, CODES.upstreamTimeout, message, body)
-  if (status === 409) return new ApiError(409, CODES.concurrencyConflict, message, body)
-  if (status === 422) return new ApiError(422, CODES.invalidRequest, message, body)
-  if (status === 501) return new ApiError(501, CODES.notImplemented, message, body)
-  if (status === 504) return new ApiError(504, CODES.upstreamTimeout, message, body)
-  if (status >= 500) return new ApiError(status, CODES.upstreamUnavailable, message, body)
-  return new ApiError(status, CODES.upstreamError, message, body)
+  if (headers?.get) {
+    const retryAfter = headers.get("retry-after")
+    if (retryAfter) err.retryAfter = retryAfter
+  }
+  return err
 }
 
 function networkError(e, { url, timeoutMs, aborted }) {
@@ -167,7 +175,7 @@ export async function apiFetch(url, o = {}) {
       signal: withTimeout(signal, timeoutMs),
     })
     const parsed = await readBody(res)
-    if (!res.ok) throw errorFromResponse(res.status, parsed)
+    if (!res.ok) throw errorFromResponse(res.status, parsed, res.headers)
     return parsed
   } catch (e) {
     if (e instanceof ApiError) throw e

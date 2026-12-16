@@ -761,47 +761,7 @@ test("上游 401 authFailed → 401 session_expired + x-magpie-sign-in: expired"
   assert.equal(body.error.message, "Permission denied with the request resource")
 })
 
-test("上游 408（首字节前超时）→ 重试一次拿到 200 SSE，fetch 恰好两次", async () => {
-  let attempt = 0
-  const calls = stubFetch(() => {
-    attempt += 1
-    if (attempt === 1) {
-      return new Response('{"message":"Request Timeout."}', {
-        status: 408,
-        headers: { "content-type": "application/json" },
-      })
-    }
-    return new Response(STREAM_SSE, { status: 200, headers: { "content-type": "text/event-stream" } })
-  })
-  const loader = await makeLoader()
-  const res = await loader.fetch(CHAT_URL, {
-    method: "POST",
-    body: JSON.stringify({
-      model: "LLM_DeepSeekV4_Think",
-      messages: [{ role: "user", content: "hi" }],
-      stream: true,
-    }),
-  })
-
-  assert.equal(res.status, 200)
-  assert.equal(calls.length, 2, "408 后必须重试一次")
-  const retried = JSON.parse(calls[1].init.body)
-  assert.equal(retried.model, "LLM_DeepSeekV4_Think")
-  const headers = new Headers(calls[1].init.headers)
-  assert.equal(headers.get("businessCredential"), "cred-test")
-
-  const text = await res.text()
-  const payloads = ssePayloads(text)
-  assert.equal(payloads.at(-1), "[DONE]")
-  assert.equal(
-    chunksOf(text)
-      .map((chunk) => chunk.choices?.[0]?.delta?.content ?? "")
-      .join(""),
-    "2",
-  )
-})
-
-test("连续 4 次 408 → 504 upstream_timeout，保留厂商原文并带重试次数", async () => {
+test("上游 408 原状态原样返回，不做本地重试", async () => {
   const calls = stubFetch(
     () =>
       new Response('{"message":"Request Timeout."}', {
@@ -819,76 +779,47 @@ test("连续 4 次 408 → 504 upstream_timeout，保留厂商原文并带重试
     }),
   })
 
-  assert.equal(calls.length, 4, "408 最多 4 次总尝试（首试 + 3 次重试）")
-  assert.equal(res.status, 504)
+  assert.equal(calls.length, 1, "408 不本地重试")
+  assert.equal(res.status, 408)
   const body = await res.json()
   assert.equal(body.error.code, "upstream_timeout")
-  assert.equal(body.error.status, 504)
-  assert.equal(body.error.type, "upstream_error")
-  assert.match(body.error.message, /Request Timeout\./)
-  assert.match(body.error.message, /已重试 3 次/)
+  assert.equal(body.error.status, 408)
+  assert.equal(body.error.message, "Request Timeout.")
+  assert.equal(res.headers.get("x-magpie-sign-in"), null)
 })
 
-test("408 退避期间调用方取消 → 立即 504，不再打上游", async () => {
-  const calls = stubFetch(
-    () =>
-      new Response('{"message":"Request Timeout."}', {
-        status: 408,
-        headers: { "content-type": "application/json" },
-      }),
-  )
-  const loader = await makeLoader()
-  const controller = new AbortController()
-  setTimeout(() => controller.abort(), 60)
-  const res = await loader.fetch(CHAT_URL, {
-    method: "POST",
-    body: JSON.stringify({
-      model: "LLM_DeepSeekV4_Think",
-      messages: [{ role: "user", content: "hi" }],
-      stream: true,
-    }),
-    signal: controller.signal,
-  })
-
-  assert.equal(calls.length, 1, "取消后不许再发下一次尝试")
-  assert.equal(res.status, 504)
-  const body = await res.json()
-  assert.equal(body.error.code, "upstream_timeout")
-  assert.match(body.error.message, /取消/)
+test("上游非 2xx 原文透传：401 裸响应不写头，403/404/429/5xx 保持原状态", async () => {
+  const cases = [
+    [401, "{}", "{}"],
+    [402, '{"message":"quota"}', "quota"],
+    [403, '{"message":"forbidden"}', "forbidden"],
+    [404, '{"message":"Not Found"}', "Not Found"],
+    [429, '{"message":"Too many requests"}', "Too many requests"],
+    [500, '{"message":"server broke"}', "server broke"],
+    [502, '{"message":"bad gateway"}', "bad gateway"],
+  ]
+  for (const [status, raw, expectedMessage] of cases) {
+    const calls = stubFetch(
+      () => new Response(raw, { status, headers: { "content-type": "application/json", "retry-after": "7" } }),
+    )
+    const loader = await makeLoader()
+    const res = await loader.fetch(CHAT_URL, {
+      method: "POST",
+      body: JSON.stringify({ model: "LLM_DeepSeekV4_Think", messages: [], stream: true }),
+    })
+    assert.equal(calls.length, 1)
+    assert.equal(res.status, status, `HTTP ${status} 状态保持`)
+    if (status === 401) assert.equal(res.headers.get("x-magpie-sign-in"), null, "裸 401 不写头")
+    else if (status === 402) assert.equal(res.headers.get("x-magpie-sign-in"), "kept")
+    else assert.equal(res.headers.get("x-magpie-sign-in"), null, `HTTP ${status} 不写头`)
+    if (status === 429) assert.equal(res.headers.get("retry-after"), "7")
+    const body = await res.json()
+    assert.equal(body.error.message, expectedMessage)
+    assert.equal(body.error.status, status)
+  }
 })
 
-test("只有 408 重试：200 流开始后与其它状态码都只打一次上游", async () => {
-  const okCalls = stubFetch(
-    () => new Response(STREAM_SSE, { status: 200, headers: { "content-type": "text/event-stream" } }),
-  )
-  const loader = await makeLoader()
-  const ok = await loader.fetch(CHAT_URL, {
-    method: "POST",
-    body: JSON.stringify({
-      model: "LLM_DeepSeekV4_Think",
-      messages: [{ role: "user", content: "hi" }],
-      stream: true,
-    }),
-  })
-  await ok.text()
-  assert.equal(okCalls.length, 1, "200 流一旦开始就不能重试")
-
-  const failCalls = stubFetch(
-    () => new Response("{}", { status: 500, headers: { "content-type": "application/json" } }),
-  )
-  const failed = await loader.fetch(CHAT_URL, {
-    method: "POST",
-    body: JSON.stringify({
-      model: "LLM_DeepSeekV4_Think",
-      messages: [{ role: "user", content: "hi" }],
-      stream: true,
-    }),
-  })
-  assert.equal(failed.status, 503)
-  assert.equal(failCalls.length, 1, "非 408 状态码不重试")
-})
-
-test("HTTP 200 + SSE error 首帧 → 只有错误帧（code+status）后关闭，不先吐正常 chunk", async () => {
+test("HTTP 200 + SSE error 首帧 → 返回对应真实错误状态，不以 200 下发错误帧", async () => {
   stubFetch(
     () => new Response(ERROR_SSE, { status: 200, headers: { "content-type": "text/event-stream" } }),
   )
@@ -902,15 +833,58 @@ test("HTTP 200 + SSE error 首帧 → 只有错误帧（code+status）后关闭�
     }),
   })
 
-  const payloads = ssePayloads(await res.text())
-  assert.equal(payloads.length, 1, "首帧是 error 时不能先输出正常 chunk")
-  assert.equal(payloads.includes("[DONE]"), false)
+  assert.equal(res.status, 502)
+  assert.match(res.headers.get("content-type") ?? "", /application\/json/)
+  const body = await res.json()
+  assert.equal(body.error.message, "server inner")
+  assert.equal(body.error.type, "upstream_error")
+  assert.equal(body.error.code, "upstream_error")
+  assert.equal(body.error.status, 502)
+})
 
-  const frame = JSON.parse(payloads[0])
-  assert.equal(frame.error.message, "server inner")
-  assert.equal(frame.error.type, "upstream_error")
-  assert.equal(frame.error.code, "upstream_error")
-  assert.equal(frame.error.status, 502)
+test("HTTP 200 + SSE error 首帧：111110 返回 402，登录失效返回 401 expired", async () => {
+  for (const [frame, expectedStatus, expectedCode, header] of [
+    ['data: {"error":{"code":"111110","message":"用户权益校验失败"}}\n\n', 402, "insufficient_quota", "kept"],
+    ['data: {"error":{"code":"4100403","message":"登录过期"}}\n\n', 401, "session_expired", "expired"],
+    ['data: {"error":{"code":"model_unavailable","message":"model is unavailable"}}\n\n', 404, "model_not_found", null],
+  ]) {
+    stubFetch(() => new Response(frame, { status: 200, headers: { "content-type": "text/event-stream" } }))
+    const loader = await makeLoader()
+    const res = await loader.fetch(CHAT_URL, {
+      method: "POST",
+      body: JSON.stringify({ model: "LLM_DeepSeekV4_Think", messages: [], stream: true }),
+    })
+    assert.equal(res.status, expectedStatus)
+    assert.equal(res.headers.get("x-magpie-sign-in"), header)
+    const body = await res.json()
+    assert.equal(body.error.code, expectedCode)
+  }
+})
+
+test("HTTP 200 + SSE error 聚合（stream:false）：111110 返回 402 并保留上游原文", async () => {
+  stubFetch(
+    () =>
+      new Response('data: {"error":{"code":"111110","message":"用户权益校验失败"}}\n\n', {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
+  )
+  const loader = await makeLoader()
+  const res = await loader.fetch(CHAT_URL, {
+    method: "POST",
+    body: JSON.stringify({
+      model: "DeepSeek_V4.1_Flash_VE",
+      messages: [{ role: "user", content: "hi" }],
+      stream: false,
+    }),
+  })
+  assert.equal(res.status, 402)
+  assert.equal(res.headers.get("x-magpie-sign-in"), "kept")
+  assert.match(res.headers.get("content-type") ?? "", /application\/json/)
+  const body = await res.json()
+  assert.equal(body.error.code, "insufficient_quota")
+  assert.equal(body.error.status, 402)
+  assert.equal(body.error.message, "用户权益校验失败")
 })
 
 test("流中 SSE error（已发正文后）→ 错误帧后关闭，不补 [DONE]", async () => {
@@ -981,19 +955,21 @@ test("上游无 finish_reason 就 EOF → 504 upstream_timeout 错误帧", async
   )
 })
 
-test("错误映射：HTTP status / 厂商 error.code → 冻结词表", () => {
+test("错误映射：HTTP status 原样保留，error.code 只按语义映射", () => {
   const httpCases = [
     [400, '{"message":"Parameter is not valid. Parameter is [req]."}', 400, "invalid_request"],
     [401, '{"code":"authFailed","desc":"Permission denied with the request resource"}', 401, "session_expired"],
+    [401, '{"message":"denied"}', 401, "upstream_error"],
     [402, "{}", 402, "insufficient_quota"],
+    [403, '{"message":"forbidden"}', 403, "upstream_error"],
+    [404, '{"message":"Not Found"}', 404, "upstream_error"],
     [429, "{}", 429, "rate_limited"],
-    [429, '{"message":"当前积分不足，无法完成本次请求"}', 402, "insufficient_quota"],
-    [429, '{"message":"点数不足，请稍后再试"}', 402, "insufficient_quota"],
+    [429, '{"message":"当前积分不足，无法完成本次请求"}', 429, "rate_limited"],
     [429, '{"message":"Too many requests, please retry later."}', 429, "rate_limited"],
-    [500, "{}", 503, "upstream_unavailable"],
+    [500, "{}", 500, "upstream_unavailable"],
+    [502, "{}", 502, "upstream_unavailable"],
     [503, "{}", 503, "upstream_unavailable"],
-    [404, '{"message":"Not Found"}', 502, "upstream_error"],
-    [408, '{"message":"Request Timeout."}', 504, "upstream_timeout"],
+    [408, '{"message":"Request Timeout."}', 408, "upstream_timeout"],
   ]
   for (const [status, body, expectedStatus, expectedCode] of httpCases) {
     const mapped = mapUpstreamError(status, body)
@@ -1002,12 +978,21 @@ test("错误映射：HTTP status / 厂商 error.code → 冻结词表", () => {
     assert.equal(typeof mapped.message, "string")
     assert.ok(mapped.message.length > 0)
   }
+  assert.equal(mapUpstreamError(402, "{}").signIn, "kept")
+  assert.equal(mapUpstreamError(401, '{"message":"denied"}').signIn, undefined)
+  assert.equal(
+    mapUpstreamError(401, '{"code":"authFailed","desc":"Permission denied"}').signIn,
+    "expired",
+  )
 
   const frameCases = [
     [{ code: "111110", message: "用户权益校验失败" }, 402, "insufficient_quota"],
     [{ code: "11115", message: "server inner" }, 502, "upstream_error"],
     [{ code: "server_error", message: "现在访问有点拥挤" }, 503, "upstream_unavailable"],
     [{ code: "model_unavailable", message: "model is unavailable" }, 404, "model_not_found"],
+    [{ code: "4100403", message: "登录过期" }, 401, "session_expired"],
+    [{ code: "permission_denied", message: "无权限" }, 403, "upstream_error"],
+    [{ code: "rate_limited", message: "请求过于频繁" }, 429, "rate_limited"],
   ]
   for (const [error, expectedStatus, expectedCode] of frameCases) {
     const mapped = mapErrorFrame(error)

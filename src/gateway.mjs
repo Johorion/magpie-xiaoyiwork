@@ -16,16 +16,18 @@ import {
   errorResponseOf,
   chatErrorStatus,
   classifyNetworkError,
+  hasSignInEvidence,
 } from "./errors.mjs"
-import { hasThinkingToggle, resolveModelId, modelEntryOf, sharedModelTable } from "./models.mjs"
+import { hasThinkingToggle, resolveModelId } from "./models.mjs"
 import { readBusinessCredential } from "./client-store.mjs"
 import { credentialOf, uidOf, deviceIdOf, derivedDeviceId } from "./identity.mjs"
 import { QUOTA_HINT, upstreamMessageOf, withTimeout } from "./http.mjs"
 
 const encoder = new TextEncoder()
 
-const TIMEOUT_RETRY_LIMIT = 4
-const TIMEOUT_RETRY_BACKOFF_MS = [400, 800, 1600]
+const RATE_LIMIT_HINT = /rate[\s_-]?limit|too many requests|请求过于频繁|限流/i
+const PERMISSION_HINT = /forbidden|permission[ _-]?denied|access[ _-]?denied|无权限|权限不足|没有权限|禁止访问/i
+const NOT_FOUND_HINT = /not[\s_-]?found|不存在|未找到|找不到/i
 
 function chatUrl() {
   return `${String(API_BASE).replace(/\/+$/, "")}${CHAT_PATH}`
@@ -51,45 +53,67 @@ function authHeaders(auth) {
 
 const GATEWAY_MESSAGE_KEYS = ["error.message", "desc", "message", "errorMessage", "error.desc", "error"]
 
-export function mapUpstreamError(status, body) {
+export function mapUpstreamError(status, body, headers) {
   const code = Number(status) || 0
   const said = upstreamMessageOf(body, "", { keys: GATEWAY_MESSAGE_KEYS, maxText: 2000 })
   const message = said || `小艺Work 网关返回 HTTP ${code || "未知"}`
+  const real = code >= 100 && code <= 599 ? code : 502
+  const retryAfter = headers?.get?.("retry-after")
+  const extra = retryAfter ? { retryAfter } : {}
 
-  if (code === 401) {
-    return { status: 401, code: CODES.sessionExpired, message, signIn: "expired" }
+  if (real === 401) {
+    const evidence = hasSignInEvidence(body)
+    return evidence
+      ? { status: 401, code: CODES.sessionExpired, message, signIn: "expired", ...extra }
+      : { status: 401, code: CODES.upstreamError, message, ...extra }
   }
-  if (code === 400) return { status: 400, code: CODES.invalidRequest, message }
-  if (code === 429) {
-    if (QUOTA_HINT.test(message)) return { status: 402, code: CODES.insufficientQuota, message }
-    return { status: 429, code: CODES.rateLimited, message }
+  if (real === 402) {
+    return { status: 402, code: CODES.insufficientQuota, message, signIn: "kept", ...extra }
   }
-  if (code === 402) return { status: 402, code: CODES.insufficientQuota, message }
-  if (code === 403) {
-    return { status: 402, code: CODES.insufficientQuota, message }
+  if (real === 400 || real === 422) {
+    return { status: real, code: CODES.invalidRequest, message, ...extra }
   }
-  if (code === 404) {
-    return { status: 502, code: CODES.upstreamError, message }
+  if (real === 405 || real === 501) {
+    return { status: real, code: CODES.notImplemented, message, ...extra }
   }
-  if (code === 408) {
-    return { status: 504, code: CODES.upstreamTimeout, message }
+  if (real === 408 || real === 504) {
+    return { status: real, code: CODES.upstreamTimeout, message, ...extra }
   }
-  if (code >= 500) return { status: 503, code: CODES.upstreamUnavailable, message }
-  return { status: 502, code: CODES.upstreamError, message }
+  if (real === 409) {
+    return { status: 409, code: CODES.concurrencyConflict, message, ...extra }
+  }
+  if (real === 429) {
+    return { status: 429, code: CODES.rateLimited, message, ...extra }
+  }
+  if (real >= 500) {
+    return { status: real, code: CODES.upstreamUnavailable, message, ...extra }
+  }
+  return { status: real, code: CODES.upstreamError, message, ...extra }
 }
 
 export function mapErrorFrame(error) {
   const rawCode = String(error?.code ?? "")
   const message = String(error?.message ?? "").trim() || "小艺Work 网关返回了一个错误帧"
 
-  if (rawCode === "111110") {
-    return { status: 402, code: CODES.insufficientQuota, message }
+  if (hasSignInEvidence(error)) {
+    return { status: 401, code: CODES.sessionExpired, message, signIn: "expired" }
   }
-  if (rawCode === "model_not_found" || rawCode === "model_unavailable") {
+  if (rawCode === "111110" || QUOTA_HINT.test(message)) {
+    return { status: 402, code: CODES.insufficientQuota, message, signIn: "kept" }
+  }
+  if (
+    rawCode === "model_not_found" ||
+    rawCode === "model_unavailable" ||
+    NOT_FOUND_HINT.test(rawCode) ||
+    NOT_FOUND_HINT.test(message)
+  ) {
     return { status: 404, code: CODES.modelNotFound, message }
   }
-  if (QUOTA_HINT.test(message)) {
-    return { status: 402, code: CODES.insufficientQuota, message }
+  if (rawCode === "rate_limited" || RATE_LIMIT_HINT.test(message)) {
+    return { status: 429, code: CODES.rateLimited, message }
+  }
+  if (rawCode === "forbidden" || rawCode === "permission_denied" || PERMISSION_HINT.test(message)) {
+    return { status: 403, code: CODES.upstreamError, message }
   }
   if (rawCode === "server_error" || /拥挤|稍后|繁忙|busy|overload|try again/i.test(message)) {
     return { status: 503, code: CODES.upstreamUnavailable, message }
@@ -97,32 +121,11 @@ export function mapErrorFrame(error) {
   return { status: 502, code: CODES.upstreamError, message }
 }
 
-function unavailableModel(model) {
-  const table = sharedModelTable()
-  const known = Object.keys(table ?? {})
-  if (known.length === 0) return null
-  const entry = modelEntryOf(model)
-  if (!entry) {
-    return httpError({
-      status: 404,
-      code: CODES.modelNotFound,
-      message: `小艺Work 账号目录里没有模型 ${model}：请刷新模型列表后重选`,
-    })
-  }
-  if (entry.disabled === true) {
-    return httpError({
-      status: 403,
-      code: CODES.modelNotFound,
-      message: `模型 ${entry.name || model} 当前不可用：${entry.disabledReason || "上游标记为不可用"}`,
-    })
-  }
-  return null
-}
-
 function apiErrorOf(mapped) {
   return upstreamError(mapped.message, mapped.status, {
     code: mapped.code,
     ...(mapped.signIn ? { signIn: mapped.signIn } : {}),
+    ...(mapped.retryAfter ? { retryAfter: mapped.retryAfter } : {}),
   })
 }
 
@@ -625,23 +628,6 @@ export async function fresherCredential(auth, getAuth, readLocalCredential = rea
   }
 }
 
-function sleepUnlessAborted(ms, signal) {
-  return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve()
-      return
-    }
-    function finish() {
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", finish)
-      resolve()
-    }
-    const timer = setTimeout(finish, ms)
-    signal?.addEventListener("abort", finish, { once: true })
-    if (signal?.aborted) finish()
-  })
-}
-
 export async function forwardChat({
   body,
   auth,
@@ -678,8 +664,6 @@ export async function forwardChat({
 
   const rawModel = String(parsed?.model ?? "")
   const model = String(resolveModelId(parsed?.model) ?? parsed?.model ?? "")
-  const rejected = unavailableModel(model)
-  if (rejected) return rejected
   const bodyIsJson = typeof body === "string"
   const unchanged =
     bodyIsJson &&
@@ -727,48 +711,27 @@ export async function forwardChat({
       signal: combined,
     })
 
-  const sendWithTimeoutRetry = async (snapshot) => {
-    for (let attempt = 1; attempt <= TIMEOUT_RETRY_LIMIT; attempt += 1) {
-      let response
-      try {
-        response = await send(snapshot)
-      } catch (e) {
-        return { error: fetchFailure(e, signal) }
-      }
-      if (response.status !== 408) return { response }
-
-      const text = await response.text().catch(() => "")
-      if (attempt === TIMEOUT_RETRY_LIMIT) {
-        const mapped = mapUpstreamError(408, text)
-        return {
-          error: {
-            ...mapped,
-            message: `${mapped.message}（HTTP 408，已重试 ${attempt - 1} 次）`,
-          },
-        }
-      }
-      await sleepUnlessAborted(TIMEOUT_RETRY_BACKOFF_MS[attempt - 1] ?? 0, signal)
-      if (signal?.aborted) return { error: fetchFailure(null, signal) }
-      if (combined.aborted) return { error: fetchFailure({ name: "TimeoutError" }, signal) }
-    }
+  let response
+  try {
+    response = await send(auth)
+  } catch (e) {
+    return httpError(fetchFailure(e, signal))
   }
-
-  const sendOutcome = await sendWithTimeoutRetry(auth)
-  if (sendOutcome.error) return httpError(sendOutcome.error)
-  let response = sendOutcome.response
 
   if (response.status === 401) {
     const firstText = await response.text().catch(() => "")
     const fresher = await fresherCredential(auth, getAuth, readLocalCredential)
-    if (!fresher) return httpError(mapUpstreamError(401, firstText))
-    const retried = await sendWithTimeoutRetry(fresher)
-    if (retried.error) return httpError(retried.error)
-    response = retried.response
+    if (!fresher) return httpError(mapUpstreamError(401, firstText, response.headers))
+    try {
+      response = await send(fresher)
+    } catch (e) {
+      return httpError(fetchFailure(e, signal))
+    }
   }
 
   if (!response.ok) {
     const text = await response.text().catch(() => "")
-    return httpError(mapUpstreamError(response.status, text))
+    return httpError(mapUpstreamError(response.status, text, response.headers))
   }
 
   if (!response.body) {
@@ -805,11 +768,7 @@ export async function forwardChat({
       await peeked.reader.cancel().catch(() => {})
     } catch {
     }
-    const mapped = mapErrorFrame(firstJson.error)
-    return new Response(errorFrame(mapped), {
-      status: 200,
-      headers: { "content-type": "text/event-stream; charset=utf-8" },
-    })
+    return httpError(mapErrorFrame(firstJson.error))
   }
 
   if (peeked.done && !peeked.initial.length) {

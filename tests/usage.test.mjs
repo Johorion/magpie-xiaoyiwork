@@ -158,9 +158,9 @@ test("totalPoints 缺失时用五个分项求和；分项缺失忽略", () => {
   assert.equal(snapshot.plan, "小艺体验版")
 })
 
-test("没有会员名字时 plan 回退小艺Work；accountId 进 user", () => {
+test("没有会员名字时不写固定 plan；accountId 进 user", () => {
   const usage = buildUsage({ balance: 10, plan: "", privileges: [] }, { accountId: "小艺Work 5621" })
-  assert.equal(usage.plan, "小艺Work")
+  assert.equal("plan" in usage, false)
   assert.equal(usage.user, "小艺Work 5621")
   assert.deepEqual(usage.windows, [{ name: "点数", balance: 10, unit: "点数", balanceText: "10" }])
 })

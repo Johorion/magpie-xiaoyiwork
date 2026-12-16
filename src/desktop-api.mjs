@@ -9,8 +9,8 @@ import {
   randomTraceId,
   validTimeSecOf,
 } from "./config.mjs"
-import { CODES, upstreamError } from "./errors.mjs"
-import { apiFetch, upstreamMessageOf } from "./http.mjs"
+import { CODES, upstreamError, hasSignInEvidence } from "./errors.mjs"
+import { QUOTA_HINT, apiFetch, upstreamMessageOf } from "./http.mjs"
 import { marketPhoneType } from "./client-store.mjs"
 import { pointAmountOf } from "./usage.mjs"
 
@@ -32,10 +32,6 @@ const BILLING_AGENT_ID = "1"
 const CLIENT_SYS_VER = "5.0.0"
 const CLIENT_PRD_VER = "1.0.7.7"
 const PRD_PKG_NAME = "com.huawei.hmos.vassistant"
-
-function isCredentialPath(url) {
-  return url.includes("/user-credential/")
-}
 
 function credentialHeaders({ credential, uid, deviceId }) {
   return {
@@ -63,27 +59,14 @@ async function postGateway(path, { json, headers = {}, signal, timeoutMs = API_T
       timeoutMs,
     })
   } catch (err) {
-    throw asGatewayError(err, url)
+    throw asGatewayError(err)
   }
 }
 
-function asGatewayError(err, url) {
+function asGatewayError(err) {
+  if (err instanceof Error) return err
   const status = Number(err?.status) || 0
   const message = String(err?.message ?? "").trim()
-
-  if (status === 404 && isCredentialPath(url)) {
-    return upstreamError(`小艺Work 凭据接口不认旧凭据（HTTP 404）：${message || "无响应正文"}`, 401, {
-      code: CODES.sessionExpired,
-      body: err?.body,
-    })
-  }
-  if (status === 404) {
-    return upstreamError(`小艺Work 接口路径不存在（HTTP 404）：${message || "无响应正文"}`, 502, {
-      code: CODES.upstreamError,
-      body: err?.body,
-    })
-  }
-  if (err instanceof Error) return err
   return upstreamError(message || "小艺Work 网关请求失败（没有响应正文）", status)
 }
 
@@ -97,7 +80,7 @@ function bodyObject(raw, what) {
   return raw
 }
 
-function assertVendorOk(body, what) {
+function assertVendorOk(body) {
   const raw = body.code ?? body.errorCode
   if (raw === undefined || raw === null || raw === "") return body
 
@@ -105,17 +88,27 @@ function assertVendorOk(body, what) {
   if (said === "0" || said === "200") return body
 
   const detail = upstreamMessageOf(body, "上游没有给 desc", { keys: VENDOR_MESSAGE_KEYS })
+  const text = `${said} ${detail}`
 
-  if (said === "authFailed" || /^auth/i.test(said)) {
-    throw upstreamError(`小艺Work 网关拒绝了凭据（code=${said}）：${detail}`, 401, {
-      code: CODES.sessionExpired,
-      body,
-    })
+  if (/^5\d*$/.test(said)) {
+    throw upstreamError(detail, 502, { code: CODES.upstreamError, body })
   }
-  throw upstreamError(`小艺Work ${what}返回 code=${said}：${detail}`, 502, {
-    code: CODES.upstreamError,
-    body,
-  })
+  if (said === "authFailed" || /^auth/i.test(said) || /^401/.test(said) || hasSignInEvidence(detail)) {
+    throw upstreamError(detail, 401, { code: CODES.sessionExpired, signIn: "expired", body })
+  }
+  if (/^402/.test(said) || QUOTA_HINT.test(text)) {
+    throw upstreamError(detail, 402, { code: CODES.insufficientQuota, signIn: "kept", body })
+  }
+  if (/^429/.test(said) || /rate[\s_-]?limit|too many requests|请求过于频繁|限流/i.test(text)) {
+    throw upstreamError(detail, 429, { code: CODES.rateLimited, body })
+  }
+  if (/^403/.test(said) || /forbidden|permission[ _-]?denied|无权限|权限不足|没有权限/i.test(text)) {
+    throw upstreamError(detail, 403, { code: CODES.upstreamError, body })
+  }
+  if (/^404/.test(said) || /not[\s_-]?found|不存在|未找到/i.test(text)) {
+    throw upstreamError(detail, 404, { code: CODES.upstreamError, body })
+  }
+  throw upstreamError(detail, 502, { code: CODES.upstreamError, body })
 }
 
 function extractCredential(body) {
@@ -160,7 +153,7 @@ export async function refreshAccessToken({ credential, uid, deviceId, refreshTok
     }),
     "续期",
   )
-  assertVendorOk(body, "续期")
+  assertVendorOk(body)
 
   const token = typeof body.token === "string" ? body.token.trim() : ""
   if (!token) {
@@ -194,7 +187,7 @@ export async function createBusinessCredential({ accessToken, uid, deviceId, sig
     }),
     "铸凭据",
   )
-  assertVendorOk(body, "铸凭据")
+  assertVendorOk(body)
 
   const businessCredential = extractCredential(body)
   if (!businessCredential) {
@@ -243,7 +236,7 @@ export async function fetchRemoteModels({ credential, uid, deviceId, signal }) {
     }),
     "模型目录",
   )
-  assertVendorOk(body, "模型目录")
+  assertVendorOk(body)
   return body
 }
 
@@ -273,7 +266,7 @@ export async function fetchQuota({ credential, uid, deviceId, signal }) {
       }),
       "额度查询",
     )
-    assertVendorOk(body, "额度查询")
+    assertVendorOk(body)
     return body
   }
 

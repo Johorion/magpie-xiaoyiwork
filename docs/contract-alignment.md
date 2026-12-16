@@ -35,9 +35,9 @@
 |---|---|---|---|
 | 必须是静态数组 | 宿主 `methods(auth)` 直接 `.map()`（§2.2） | 字面量数组，恰好两个：`从浏览器登录`（oauth + PKCE）与 `从本地导入`（api + keyless） | 不能在工厂里按条件拼函数 |
 | 方法只读字段 | 只读 `type` / `label` / `labels` / `keyless` / `keyAsked` / `placeholder`（§2.2） | 浏览器登录：`type:"oauth"` + `authorize` + `callback`；本地导入：`type:"api"` + `keyless:true` + `authorize`；都不写 `placeholder` | `keyless` 只在 `api` + `authorize` 同时成立时被保留 |
-| `api + keyless + authorize` | 宿主不问 key，直接调 `authorize(inputs ?? {}, {signal})`；结果走 `save()`（§2.2） | `authorize()` 读本机安全存储，并做一次 **4 秒超时目录查询**：401/403 → `{type:"failed",error}`，离线/5xx/超时放行（`src/auth.mjs#importFromClient`） | 用户不需要输入 key；已作废的票重新导入没有意义，网络抖动不该挡住有效登录 |
+| `api + keyless + authorize` | 宿主不问 key，直接调 `authorize(inputs ?? {}, {signal})`；结果走 `save()`（§2.2） | `authorize()` 读本机安全存储，并做一次 **4 秒超时目录查询**：仅 401 且带登录失效证据 → `{type:"failed",error}`，403/离线/5xx/超时放行（`src/auth.mjs#importFromClient`） | 用户不需要输入 key；已作废的票重新导入没有意义，网络抖动不该挡住有效登录 |
 | `oauth + authorize + callback` | `authorize()` 立即返回描述对象；等待与换票在 `callback()`（§2.2） | `authorize()` 生成 PKCE + 绑 17355 + 开浏览器后立即返回；`callback()` 等 code、换票、铸凭据、写回 | 浏览器流程不能阻塞 `authorize`；端口被客户端占用时切 `method:"code"`（粘贴回调链接） |
-| `terminalInfo` 形状 | 契约不规定请求体；厂商要求 `phoneType` 必填，缺了 400（`host-install.md §6`） | `fetchRemoteModels` 带齐 13 个字段；`phoneType = sha256hex(SystemProductName)[:32]`；读不到型号时省略，存活检查按非 401/403 放行 | 少了 `phoneType` 存活检查会被 400 拒绝，凭据是否有效就无法判断 |
+| `terminalInfo` 形状 | 契约不规定请求体；厂商要求 `phoneType` 必填，缺了 400（`host-install.md §6`） | `fetchRemoteModels` 带齐 13 个字段；`phoneType = sha256hex(SystemProductName)[:32]`；读不到型号时省略，存活检查只对 401 登录失效判死 | 少了 `phoneType` 存活检查会被 400 拒绝，凭据是否有效就无法判断 |
 | `authorize` 不阻塞 / 失败说原因 | 必须立刻返回；允许 `{type:"failed", error}`，宿主截断 500 字（§2.2） | 浏览器登录只绑端口 + 开浏览器；本地读取通常亚秒级；`importFromClient()` 抛错时 `authorize` 捕获并返回 failed | 不双向死锁；界面显示干净原因，不是堆栈 |
 | OAuth 成功形状 | `keptAs()`：有 `refresh` 或 `key` 就保留；只有 `access` 会补 `refresh:""`（§2.2） | 导入返回 `{type:"success", access, refresh, expires, accountId, uid, metadata}` | 存成 oauth 账号后 `auth.refresh` 才能滚动续期 |
 | `expires` 单位 | 必须是**毫秒**；`0`/缺省 = 永不主动续期（§2.2） | `validTimeSec * 1000`；缺失时 `importFromClient` 用 `createdAt + 7 天` 兜底（`src/auth.mjs`） | 毫秒是宿主 `renewAt` 的唯一判据 |
@@ -50,10 +50,10 @@
 |---|---|---|---|
 | 返回“覆盖字段” | 宿主把返回值合并到旧账号（§2.3） | 返回 `{access, refresh, expires, metadata}`（`src/auth.mjs#refreshAccount`） | 旧账号的 `uid` / `accountId` 由宿主保留 |
 | 返回 `undefined` | 表示“这次没续上”，宿主按 30s → 30min 退避（§2.3） | 只有 `auth` 不是对象时返回 `undefined`；其余失败抛错 | 正常失败要有原因，不能静默当“没续上” |
-| 普通错误 vs 永久失效 | `err.signIn === "expired"` = 永久失效（§2.3） | 凭据已过期 / 缺 uid / 缺 RT / `refresh-token` 或 `create` 被 401/403 → `signIn:"expired"`；网络错误 / 5xx → 普通错误 | 服务端续期即吊销旧票；网络问题才值得退避重试 |
+| 普通错误 vs 永久失效 | `err.signIn === "expired"` = 永久失效（§2.3） | 凭据已过期 / 缺 uid / 缺 RT / `refresh-token` 或 `create` 返回 401 且带登录失效证据 → `signIn:"expired"`；403 保持 403，网络错误 / 5xx 普通错误 | 服务端续期即吊销旧票；网络问题才值得退避重试 |
 | 续期写回 | 宿主不要求写客户端存储（§2.3） | 成功后按客户端同格式写回 `business-credential` 一个键；写回失败仍用新票 | 不写回的话客户端在华为 AT 过期后只能重新登录 |
 | 何时续期 | `renewAt`：`Number.isFinite(exp) && exp > 0 ? exp - lead : 0`（§2.3） | 两条新登录方式必有 `expires`；只有历史遗留的 api 账号 `expires=0`（旧粘贴方式已删除），宿主不主动续，靠 401 兜底 | 0 是“没有到期时间”，不是“已过期” |
-| `refreshLead` / 顺序 | `leadOf` 夹在 `0 … 24h`（§2.2）；契约只定宿主行为 | `refreshLead = 24h`；①已过期 → 直接 expired；②本机 `createdAt` 更新 → 零网络采纳；③`refresh-token` → `create`；④/⑤ 401/403 → 再读一次注册表，仍无新票才 expired | 约 8 天窗口内续期；绝不先删后换；网络/5xx 才是普通错误 |
+| `refreshLead` / 顺序 | `leadOf` 夹在 `0 … 24h`（§2.2）；契约只定宿主行为 | `refreshLead = 24h`；①已过期 → 直接 expired；②本机 `createdAt` 更新 → 零网络采纳；③`refresh-token` → `create`；④/⑤ 401 登录失效 → 再读一次注册表，仍无新票才 expired | 约 8 天窗口内续期；绝不先删后换；网络/5xx 才是普通错误 |
 | 后台保活 | `keepAlive:false` 才关闭；否则宿主在后台按到期续（§2.2/§2.3） | `keepAlive:true`；插件自己不写 `setInterval` | 8 天窗口需要宿主在到期前主动续；插件定时器跨重启会丢 |
 
 ## 五、`auth.loader(getAuth, provider)`
@@ -68,7 +68,7 @@
 | usage 详情 | 标准 usage 可带 `prompt_tokens_details` / `completion_tokens_details` | `normalizeUsage` 保留 `cached_tokens` 与 `reasoning_tokens`（上游没给不造字段）；流式尾帧与非流式聚合共用 | 宿主据此显示缓存与思考用量 |
 | 路径白名单 | loader 的 `fetch` 是唯一接管点（§2.0/§2.4） | `GET …/models` 本地回答；`POST …/chat/completions` 转发；其余 501 `not_implemented` | 宿主可能探 `/models`；embeddings 等厂商没有，不能落 404 |
 | 401 重试一次 | 契约不规定；允许“还没发任何字节时同一条上游 run 重试一次”（§4.5） | 401 时先读错误体；只有本机注册表同 uid 且 `credentialCreatedAt` 更新才换票重试一次，否则原样回 401 + 厂商原文 | 不拿同一张废票反复打网关；也不丢 401 的 `authFailed` 原文（R7） |
-| 408 重试 | 契约允许写任何字节前重试；官方客户端 `LLMRetryRail` 整轮重试 4 次（`client-transport.md §5`） | 上游 408 共 **4 次尝试（首试 + 3 次重试）**，退避 400/800/1600ms，取消立即停；末次 → 504 `upstream_timeout` 并保留原文；200 流开始后与其它状态码不重试 | 408 是首字节前 deadline（~55s），不是本轮失败；前缀缓存常让重试很快通过 |
+| 408 处理 | 契约允许写任何字节前重试；官方客户端 `LLMRetryRail` 整轮重试 4 次（`client-transport.md §5`） | 上游 408 原状态 408 与原文直接返回，不本地重试；200 流开始后与其它状态码同样只打一次上游 | 无证据的本地重试已删除 |
 | 超时 | 插件自定整轮墙钟（§7.6 的建议） | `CHAT_TIMEOUT_MS = 10 min`，与宿主 `signal` 用 `AbortSignal.any` 合并 | 网关单轮可能跑很久；超时落 504，不落 502 |
 
 ## 六、`auth.usage(getAuth, provider, {signal})`
@@ -80,7 +80,7 @@
 | 进度条分子分母 | `used` / `amount` / `limit` 是数字，`display` 是字符串（§2.5）；`used` 是 0–100 的百分数 | `amount = limit − remaining`，`used = round(amount / limit × 10000) / 100`，`limit = privilegeList[].total|quota`；本账号 `privilegeList` 为空 → 只给余额窗口（`balance: 0`、`balanceText: "0"`） | 分母来自 `privilege/query` 的 `privilegeList[]`，不读点数明细，也不是「总量=剩余」的假分母；`used` 发绝对值会让宿主把进度条画到 20000% |
 | `used: null` / `windows: []` | 缺 `used` 不是 0；空数组合法（§2.5、§9 #1） | 进度条窗口显式给 `used`（可以是真实的 0）；降级窗口不给；只有错误卡片才是 `[]` | 0 是真实的 0%，不是「没说」 |
 | 上游没说余额 | 不要报 0；给 `aside` 或 `error`（§2.5） | 拿不到就 `usageError(message)` → `{error, windows: []}` | “不知道”不是“余额是 0” |
-| 401 / 403 的区分 | 契约只定义 `signIn` 取值，不规定何时标账号 | billing 401 先采纳本机「同 uid 且更新」的票重试一次（与聊天路径同策略）；`http.mjs` 把 401/403 的原始状态保留在 `upstreamStatus` 上，403 视为权益/权限 → `usageError`（不写 `signIn`） | 客户端刚换票时不该把账号标成待登录；权益 403 换票也救不回来 |
+| 401 / 403 的区分 | 契约只定义 `signIn` 取值，不规定何时标账号 | billing 401 先采纳本机「同 uid 且更新」的票重试一次（与聊天路径同策略）；`http.mjs` 保留原始状态，401 仅登录失效证据写 `expired`，402 写 `kept`，403 保持 403 且不写 `signIn` | 客户端刚换票时不该把账号标成待登录；权益 403 换票也救不回来 |
 | `signIn` / 时间 / 多窗口 | 只认 `expired` / `kept` / `renewed`；`when()` 只收 ISO / 秒 / 毫秒；可以多窗口（§2.5） | `usageError` 只透传三个值；**不产出任何时间字段**；只发一条「点数」窗口 | `expireTime` / `有效期至` 都不是额度重置时刻；拆套餐只会暗示第二份额度 |
 | 旧套餐查询失败 | 契约不要求额度查询附带总量 | `fetchQuota` 并行两次：`agentId=1` 必跑，平台 `agentId` 失败只丢总量，余额卡片照常返回 | 总量是补充信息，不能拖垮余额卡 |
 
@@ -93,7 +93,7 @@
 | 两套形状 / 思考档位 | `config` 路径读顶层 `reasoning`/`attachment`/`tool_call`/`modalities`；`provider.models` 路径读 `capabilities.*`；宿主会按 models.dev 同名 id 借档位（§2.11、§9 #12） | 两套同时写；所有思考模型 `reasoning:true`；只有 DeepSeek-V4.1 声明 `none`/`high` 两档 `variants`，其余不声明 | 能力位按官网；只有网关实测有效的 `thinking.type` 才暴露开关，避免假旋钮。**档位名必须落在宿主词表 `none\|min\|minimal\|low\|medium\|high\|xhigh\|max\|fast\|priority` 内**——写 off/on 会被宿主静默丢弃（api-map §2.1 修正节） |
 | 五个模态键 | `capabilities.input` / `output` 的 `text/image/audio/video/pdf` 必须显式布尔（§2.11） | 十个键全给；`image` = 目录 `input` 声明或实网探测（5 个为 true）；audio/video/pdf 全 false | 省略会让宿主拿 models.dev 同名模型投票误判 |
 | key = 上游 id | `info()` 用 `m.id ?? was?.api.id ?? key`；**没有 `apiId`**（§2.11、§9 #2/#16） | key 与 `id` 都是上游 `modelValue`，不写 `apiId` | `apiId` 是死字段；key 不是上游 id 会让请求打错模型 |
-| `limit` | 拿不到就写保守估计并注明来源（§2.11） | context 按官网目标与本机实测交集；output 按官网规格；逐模型见 api-map §0.1 | 厂商目录没有 context/output 字段；上限由 token 数决定（不是 body 字节数，见 api-map §0.1 修正节），不能直接写厂商窗口 |
+| `limit` | 拿不到就写保守估计并注明来源（§2.11） | 已知模型用实测/同族值；未知 id 用保守值 32768/8192（保守值，未实测）；逐模型见 api-map §0.1 | 厂商目录没有 context/output 字段；上限由 token 数决定（不是 body 字节数，见 api-map §0.1 修正节），不能直接写厂商窗口 |
 | `rate` / `cost` / `free` / `status` | `rateOf` 认数字或 `"x0.5"`；拿不到美元价就全 0；只有厂商明确 0 才写 `free`（§2.11） | `rate` 解析 `aiPointConsumptionRatio`（`0.8`/`1`/`5`/`8`/`13`）；没有该字段就不写 `rate`；`cost` 全 0；不写 `free`；全部 `active` | 上游按点数结算；免费额度是账号级 freePoints |
 | 别名 / `given.models` | 没有别名钩子；宿主传的是 JSON 副本，只有返回同一引用才算“回退”（§2.7/§2.11） | `resolveModelId()` 收上游 id / 显示名 / `auto`，认不出原样返回；忽略 `given`，每次新建对象 | 网关对未知 model 也 200，插件不该假装认识或悄悄改写 |
 
@@ -102,8 +102,8 @@
 | 契约点 | 本插件做法 |
 |---|---|
 | 三件套 + 词表 | 每条错误都有 HTTP status / `code` / `message`；`code` 只取冻结的 13 个值；`message` 保留上游原文（`src/errors.mjs`） |
-| 404 / 402 / 401 | 404 只给「模型不存在」（路径 404 → 502）；聊天 403 / 权益帧 → 402；`authFailed` → 401 `session_expired` + `x-magpie-sign-in: expired`；非登录 401 带 `kept` |
-| 5xx / 408 / SSE | 未知错误帧 → 502；上游 5xx / 空响应 → 503；408（4 次尝试后）/ 整轮超时 / 截断 → 504；SSE 错误帧同时带 `code` + `status`，发完 `close()` |
+| 非 2xx / 402 / 401 | 上游非 2xx 原状态与原文回传（403/404/429/5xx 不改写，429 保留 `Retry-After`）；401 仅 `authFailed` 等登录证据 → `expired`，402 → `kept`，裸 401 不写头；HTTP 200 错误帧按语义映射为 402/401/429/403/404 |
+| 5xx / 408 / SSE | 上游 5xx / 空响应原状态或边界错误；408 原样返回 408；整轮超时 / 截断 → 504；HTTP 200 首帧错误按语义返回真实状态；流中 SSE 错误帧同时带 `code` + `status`，发完 `close()` |
 
 完整状态表、R1–R8 与「流式通道特殊规则」见 [ERROR-CODES.md](./ERROR-CODES.md)。
 
@@ -128,4 +128,4 @@
 |---|---|---|
 | 上游是否校验 `User-Agent` / TLS 指纹 | **未实测**（findings 没有抓到客户端 UA 原文） | 按官方客户端形态发 UA；文档不把“会被 403”写成事实 |
 | `x-hag-trace-id` 是否参与风控 | **推断**（任意字符串可过，只能说明不校验格式） | 按客户端形态生成 32 hex；不声称语义 |
-| RT 的 TTL / 是否轮换 | **未知**（客户端不解析刷新响应里的 `refresh_token`；续期后 RT 长度不变） | 沿用旧 RT；`refresh-token` 401/403 按永久失效处理 |
+| RT 的 TTL / 是否轮换 | **未知**（客户端不解析刷新响应里的 `refresh_token`；续期后 RT 长度不变） | 沿用旧 RT；`refresh-token` 401 且登录失效按永久失效处理 |
